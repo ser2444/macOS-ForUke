@@ -13,7 +13,7 @@ on:
       uefi_repo:
         description: 'UEFI repository (owner/name)'
         required: false
-        default: 'TongHuaQWQ/uefi-uke'
+        default: 'ser2444/uefi-uke'
         type: string
       uefi_ref:
         description: 'UEFI branch or commit'
@@ -30,7 +30,7 @@ on:
       uefi_repo:
         description: 'UEFI repository (owner/name)'
         required: false
-        default: 'TongHuaQWQ/uefi-uke'
+        default: 'ser2444/uefi-uke'
       uefi_ref:
         description: 'UEFI branch or commit'
         required: false
