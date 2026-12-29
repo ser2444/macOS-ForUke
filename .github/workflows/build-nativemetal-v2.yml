@@ -5,6 +5,9 @@ name: build-nativemetal-v2
 # pinned in feeds.toml (TongHuaQWQ/NativeMetal @ pr/adreno-732-support).
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       native_metal_repo:
