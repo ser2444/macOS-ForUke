@@ -30,7 +30,7 @@ env:
 
 jobs:
   nativemetal-v2:
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 60
     steps:
       - name: Check out device repository
