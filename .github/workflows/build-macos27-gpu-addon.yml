@@ -51,7 +51,7 @@ env:
 
 jobs:
   addon:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 90
 
     steps:
