@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - 'ci-*'
   workflow_dispatch:
     inputs:
       native_metal_repo:
