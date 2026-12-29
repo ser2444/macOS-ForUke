@@ -6,6 +6,9 @@ name: build-uke-kernel-linux
 # kernel.json, kernel.map.json, logs/) so UniXNU-Updater can consume either seamlessly.
 
 on:
+  push:
+    branches:
+      - "ci-b348-*"
   workflow_dispatch:
     inputs:
       defconfig:
