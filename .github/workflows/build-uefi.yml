@@ -76,7 +76,7 @@ jobs:
       - name: Check out uefi-uke with submodules
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.uefi_repo || 'TongHuaQWQ/uefi-uke' }}
+          repository: ${{ inputs.uefi_repo || 'ser2444/uefi-uke' }}
           ref: ${{ inputs.uefi_ref || 'uke' }}
           submodules: recursive
           path: uefi-uke
