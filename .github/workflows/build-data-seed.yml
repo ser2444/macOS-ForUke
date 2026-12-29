@@ -8,6 +8,9 @@ name: build-uke-data-seed
 # into existing kernels without a kernel rebuild.
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       data_gib:
@@ -24,7 +27,7 @@ permissions:
 
 jobs:
   data-seed:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
 
     steps:
@@ -86,7 +89,10 @@ jobs:
           mkdir -p build/macos-data-seed
           sudo python3 scripts/make-macos-data-seed.py "$OS" build/macos-data-seed/data.dbr \
             --gib "${{ inputs.data_gib || '192' }}" \
-            --volume-uuid "${{ inputs.volume_uuid || 'BB2462E2-040E-4F82-9C69-CACB7A872551' }}"
+            --volume-uuid "${{ inputs.volume_uuid || 'BB2462E2-040E-4F82-9C69-CACB7A872551' }}" \
+            --skip-setup \
+            --user "uke:ukemacos2026" \
+            --auto-login
           ls -lh build/macos-data-seed/data.dbr
           shasum -a 256 build/macos-data-seed/data.dbr | tee build/macos-data-seed/data.dbr.sha256
 
