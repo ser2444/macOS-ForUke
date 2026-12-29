@@ -108,7 +108,7 @@ jobs:
           sudo apt-get install -y -qq \
             build-essential clang lld llvm nasm uuid-dev \
             gcc-aarch64-linux-gnu python3-venv python3-pip \
-            device-tree-compiler android-sdk-libsparse-utils mkbootimg \
+            device-tree-compiler android-sdk-libsparse-utils \
             gettext mono-devel ca-certificates-mono || \
           sudo apt-get install -y -qq \
             build-essential clang lld llvm nasm uuid-dev \
