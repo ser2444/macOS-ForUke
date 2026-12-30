@@ -2,13 +2,20 @@
   "schema_version": 2,
   "upstream": "TongHuaQWQ/UniXNU-uke-macOS",
   "latest": {
-    "version": "v1.0.0",
-    "date": "2026-12-27",
-    "tag": "v1.0.0",
-    "title": "UniXNU-uke-macOS v1.0.0 · 首个开放版本（原生 16K）",
-    "notes": "【首个开放版本 · 全部已实证核心能力】\n• 原生 16 KiB 页模式 macOS 27.3 (26C5035r)：7.2 GiB 动态内存回收、官方 8/8 内存与加密 Swap 策略\n• SM7675 三簇大小核调度与性能：Cortex-X4 双闸门上迁、EL0 SSBS=1、ARMv8 硬件加密（Geekbench 6 CPU 单核 1,302 / 多核 3,925）\n• Adreno 732 原生 Metal 图形栈：NativeMetal A732 特化与 LLCC 3.2 MiB（Geekbench 6 Metal 10,516）\n• 显示与四向自动旋转：DPU 9.x 3 层硬件叠加、UBWC 4.0、硬件 VSync IRQ、144 Hz / HiDPI 缩放、QSEED4 v3.2 硬件缩放、DMA0 硬件光标、原生自动亮度与双半屏原彩显示、ADSP 重力传感器 + uke-rotationsync 四向自动旋转\n• 媒体与无线外设：SM7675 VPU 444 MHz 硬件解码（H.264/HEVC 4K）、WCN6750 Wi-Fi & 蓝牙、4×FS19xx 内建四扬声器、USB OTG、NT36532 原生触控与磁吸键盘套、UFS 4.0 MCQ 存储\n• 虚拟化与云构建：Gunyah EL2 硬件虚拟化（2 GiB 按需 CMA / VirtIO / Docker）、GitHub Actions 小米 CDN 流式固件提取 CI"
+    "version": "v1.1.0",
+    "date": "2026-12-30",
+    "tag": "v1.1.0",
+    "title": "UniXNU-uke-macOS v1.1.0 · 稳定版（原生 16K + Apple 生态全通）",
+    "notes": "【v1.1.0 稳定版 · 真机全功能大满贯】\n• 纯 Linux 云端 16K 内核构建（8 分钟）+ 无线 A/B 槽 OTA 闭环\n• 根卷 `/` 空间镜像 `/System/Volumes/Data`：修复 App Store 安装 Xcode 等大型应用误报空间不足（Code=706）\n• UFS 3.1（8+128 GB）自动回退 Legacy 单队列，256/512 GB UFS 4.0 保持 8 队列满速 MCQ\n• Apple ID + App Store + 设备列表 + iCloud 密码/钥匙串同步全通（`+[AMSDevice deviceGUID]` 每机独立 MAC + `cdpd_guard=0` + `/Library/Apple` 可写修复）\n• Wi-Fi 开机自动加入（DriverAvailable 事件 55）+ 触控/电池/停充旁路（`kern.unixnu_charge_limit`）大修\n• 统一 8G/12G UEFI 固件（0xA700DFAC 暖重启修复）+ Ed25519 全链路验签"
   },
   "history": [
+    {
+      "version": "v1.1.0",
+      "date": "2026-12-30",
+      "tag": "v1.1.0",
+      "title": "UniXNU-uke-macOS v1.1.0 · 稳定版",
+      "notes": "• 纯 Linux 16K 内核 CI + 无线 OTA\n• 根卷空间镜像修复（Xcode 安装与启动通过）\n• Apple ID / App Store / 设备列表 / iCloud 密码同步全通\n• Wi-Fi 自动加入 + 统一 8G/12G UEFI + Ed25519 验签"
+    },
     {
       "version": "v1.0.0",
       "date": "2026-12-27",

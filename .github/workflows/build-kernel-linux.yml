@@ -383,6 +383,12 @@ jobs:
           cp -f "$XNU_WORK/osfmk/atm/atm_internal.h" "$FAKEROOT/usr/local/include/atm/atm_internal.h"
           cp -f "$PREFIX/lib/libcc_kext_arm64e.a" "$FAKEROOT/usr/local/lib/kernel/libcc_kext.a"
 
+          # Stamp kernel uname -v builder tag with repo owner (e.g. TongHuaQWQ instead of runner)
+          mkdir -p /tmp/xnu-builder-bin
+          printf '#!/bin/sh\necho "%s"\n' "${{ github.repository_owner }}" > /tmp/xnu-builder-bin/whoami
+          chmod +x /tmp/xnu-builder-bin/whoami
+          export PATH="/tmp/xnu-builder-bin:$PATH"
+
           # Pass 1 bootstrap (compile records + link.filelist)
           (cd "$TREE" && XNU_BOOTSTRAP=1 bash scripts/build-xnu-4k-baseline.sh) || true
           OBJ_DIR="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
@@ -505,6 +511,19 @@ jobs:
             cat artifacts/kernel.macho.sig
           else
             echo "OTA_SIGNING_KEY not configured or kernel.macho missing; skipping Ed25519 signature."
+          fi
+
+      - name: Ed25519 sign kernel artifact (if OTA_SIGNING_KEY set)
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          if [ -n "${OTA_SIGNING_KEY:-}" ] && [ -f artifacts/kernel.macho ]; then
+            python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install --quiet cryptography
+            python3 UniXNU-uke/scripts/sign-ota.py sign-file \
+              --key-env OTA_SIGNING_KEY \
+              --in artifacts/kernel.macho \
+              --out artifacts/kernel.macho.sig
+            cat artifacts/kernel.macho.sig
           fi
 
       - name: Upload Linux-built kernel artifact

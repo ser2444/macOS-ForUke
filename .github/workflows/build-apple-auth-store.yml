@@ -71,6 +71,14 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      - name: Check out device signing helper (scripts/sign-ota.py)
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+          sparse-checkout: |
+            scripts/sign-ota.py
+          sparse-checkout-cone-mode: false
+
       - name: Check out AppleAuthStore
         uses: actions/checkout@v4
         with:
@@ -131,10 +139,99 @@ jobs:
           s2 = s2.replace('arm64e-apple-ios27.0', 'arm64e-apple-macos15.0')
           s2 = s2.replace('arm64e-apple-ios17.0', 'arm64e-apple-macos15.0')
           p_ani.write_text(s2, encoding='utf-8')
-          print('[OK] Adapted build-compat.py & build-anisetted.py for macOS 27.3 (macosx SDK)')
+
+          # 3. Adapt sapd/scripts/build-sapd.py for macOS pure arm64 SDK (Unicorn JIT requires non-PAC arm64)
+          p_sapd = Path('sapd/scripts/build-sapd.py')
+          s3 = p_sapd.read_text(encoding='utf-8')
+          s3 = s3.replace("'iphoneos'", "'macosx'")
+          s3 = s3.replace('arm64-apple-ios17.0', 'arm64-apple-macos15.0')
+          p_sapd.write_text(s3, encoding='utf-8')
+
+          # 4. Adapt compat_policy.h & AppleAuthStoreCompat.mm for macOS 27.3 process names
+          #    (iOS uses "AppStore" / "Preferences", whereas macOS uses "App Store" /
+          #     "System Settings" / "AppleIDSettings" / "com.apple.iCloudHelper" / "storeuid" / "commerce")
+          p_pol = Path('compat/compat_policy.h')
+          sp = p_pol.read_text(encoding='utf-8')
+          sp = sp.replace(
+              '\t\t"AppStore",\n\t\t"accountsd",',
+              '\t\t"AppStore",\n\t\t"App Store",\n\t\t"storeuid",\n\t\t"storekitagent",\n\t\t"storeaccountd",\n\t\t"storeassetd",\n\t\t"storedownloadd",\n\t\t"commerce",\n\t\t"accountsd",',
+          )
+          sp = sp.replace(
+              '\t\t"AppStore",\n\t\t"Preferences",',
+              '\t\t"AppStore",\n\t\t"App Store",\n\t\t"Preferences",\n\t\t"System Settings",\n\t\t"AppleIDSettings",\n\t\t"com.apple.iCloudHelper",\n\t\t"storeuid",\n\t\t"storekitagent",\n\t\t"storeaccountd",\n\t\t"commerce",',
+          )
+          p_pol.write_text(sp, encoding='utf-8')
+
+          p_mm = Path('compat/AppleAuthStoreCompat.mm')
+          sm = p_mm.read_text(encoding='utf-8')
+          if '#include <ifaddrs.h>' not in sm:
+              sm = '#include <ifaddrs.h>\n#include <net/if_dl.h>\n' + sm
+          anchor = '\tconst char *pn = getprogname();\n\tif (pn != NULL && *pn != \'\\0\') {\n\t\tstrlcpy(g_proc, pn, sizeof(g_proc));\n\t}\n'
+          assert anchor in sm, 'Missing getprogname() anchor in AppleAuthStoreCompat.mm'
+          alias_block = anchor + (
+              '\tif (strcmp(g_proc, "App Store") == 0) {\n'
+              '\t\tstrlcpy(g_proc, "AppStore", sizeof(g_proc));\n'
+              '\t} else if (strcmp(g_proc, "System Settings") == 0 ||\n'
+              '\t           strcmp(g_proc, "AppleIDSettings") == 0 ||\n'
+              '\t           strcmp(g_proc, "com.apple.iCloudHelper") == 0) {\n'
+              '\t\tstrlcpy(g_proc, "Preferences", sizeof(g_proc));\n'
+              '\t}\n'
+          )
+          sm = sm.replace(anchor, alias_block, 1)
+          # 5. Hook +[AMSDevice deviceGUID] on macOS when en0 is not IOPrimaryInterface
+          hook_anchor = '\t\tcnt += rw_hook_method("AMSPurchaseRequestEncoder", "encodeRequest", false, (IMP)hook_ams_encode_purchase, (IMP *)&orig_ams_encode_purchase) ? 1 : 0;\n'
+          assert hook_anchor in sm, 'Missing AMSPurchaseRequestEncoder anchor in AppleAuthStoreCompat.mm'
+          guid_fn = (
+              '\nstatic NSString *(*orig_ams_device_guid)(id, SEL);\n'
+              'static NSString *hook_ams_device_guid(id self, SEL _cmd) {\n'
+              '\tNSString *orig = orig_ams_device_guid != NULL ? orig_ams_device_guid(self, _cmd) : nil;\n'
+              '\tif ([orig isKindOfClass:[NSString class]] && orig.length >= 12) return orig;\n'
+              '\tstatic NSString *cachedGuid = nil;\n'
+              '\tstatic dispatch_once_t onceToken;\n'
+              '\tdispatch_once(&onceToken, ^{\n'
+              '\t\tstruct ifaddrs *ifap = NULL;\n'
+              '\t\tif (getifaddrs(&ifap) == 0 && ifap != NULL) {\n'
+              '\t\t\tfor (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {\n'
+              '\t\t\t\tif (ifa->ifa_name == NULL || strcmp(ifa->ifa_name, "en0") != 0) continue;\n'
+              '\t\t\t\tif (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_LINK) continue;\n'
+              '\t\t\t\tconst struct sockaddr_dl *sdl = (const struct sockaddr_dl *)ifa->ifa_addr;\n'
+              '\t\t\t\tif (sdl->sdl_alen == 6) {\n'
+              '\t\t\t\t\tconst uint8_t *m = (const uint8_t *)LLADDR(sdl);\n'
+              '\t\t\t\t\tif (m[0] || m[1] || m[2] || m[3] || m[4] || m[5]) {\n'
+              '\t\t\t\t\t\tcachedGuid = [NSString stringWithFormat:@"%02X%02X%02X%02X%02X%02X", m[0], m[1], m[2], m[3], m[4], m[5]];\n'
+              '\t\t\t\t\t\tbreak;\n'
+              '\t\t\t\t\t}\n'
+              '\t\t\t\t}\n'
+              '\t\t\t}\n'
+              '\t\t\tfreeifaddrs(ifap);\n'
+              '\t\t}\n'
+              '\t\tif (cachedGuid == nil) {\n'
+              '\t\t\tNSData *sd = [NSData dataWithContentsOfFile:@"/private/var/db/unixnu-auth/adi/state.json"];\n'
+              '\t\t\tif (sd != nil) {\n'
+              '\t\t\t\tNSDictionary *j = [NSJSONSerialization JSONObjectWithData:sd options:0 error:nil];\n'
+              '\t\t\t\tNSString *hw = [j isKindOfClass:[NSDictionary class]] ? j[@"hw_hex"] : nil;\n'
+              '\t\t\t\tif ([hw isKindOfClass:[NSString class]] && hw.length >= 12) cachedGuid = [[hw substringToIndex:12] uppercaseString];\n'
+              '\t\t\t}\n'
+              '\t\t}\n'
+              '\t});\n'
+              '\treturn cachedGuid;\n'
+              '}\n'
+          )
+          pos = sm.find(hook_anchor)
+          fn_start = sm.rfind('\nstatic void\n', 0, pos)
+          sm = sm[:fn_start] + '\n' + guid_fn + sm[fn_start:]
+          sm = sm.replace(hook_anchor, hook_anchor + '\t\tcnt += rw_hook_method("AMSDevice", "deviceGUID", true, (IMP)hook_ams_device_guid, (IMP *)&orig_ams_device_guid) ? 1 : 0;\n', 1)
+          p_mm.write_text(sm, encoding='utf-8')
+          print('[OK] Adapted build scripts + macOS 27.3 process aliases + AMSDevice.deviceGUID fallback')
           PY
 
-      - name: Build libunixnu_apple_auth_store.dylib & unixnu-anisetted
+      - name: Restore Unicorn static archive cache (for unixnu-sapd)
+        uses: actions/cache@v4
+        with:
+          path: AppleAuthStore/.cache/unicorn-sapd
+          key: unicorn-v2.1.1-${{ env.TARGET_PLATFORM }}-arm64-v1
+
+      - name: Build libunixnu_apple_auth_store.dylib, unixnu-anisetted & unixnu-sapd
         working-directory: AppleAuthStore
         run: |
           set -euo pipefail
@@ -145,15 +242,19 @@ jobs:
             python3 scripts/build-compat.py --output build/compat --pagesize "$TARGET_PAGESIZE"
             python3 scripts/build-anisetted.py --output build/bin/unixnu-anisetted --pagesize "$TARGET_PAGESIZE" --sign
           fi
+          python3 sapd/scripts/build-sapd.py --cache-dir .cache/unicorn-sapd --output build/bin/unixnu-sapd --pagesize "$TARGET_PAGESIZE" --sign
 
       - name: Stage artifact & generate manifest.json (SHA-256 + 16K CDHash)
         env:
           SRC_REPO: ${{ inputs.auth_store_repo || 'UniXNU/AppleAuthStore' }}
         run: |
           set -euo pipefail
-          mkdir -p out-auth-store/lib out-auth-store/bin out-auth-store/patches/xnu
+          mkdir -p out-auth-store/lib out-auth-store/bin out-auth-store/scripts out-auth-store/patches/xnu
           cp -f AppleAuthStore/build/compat/lib/libunixnu_apple_auth_store.dylib out-auth-store/lib/
           cp -f AppleAuthStore/build/bin/unixnu-anisetted out-auth-store/bin/
+          cp -f AppleAuthStore/build/bin/unixnu-sapd out-auth-store/bin/
+          cp -f AppleAuthStore/sapd/scripts/fetch-fp-engines.py out-auth-store/scripts/
+          cp -f AppleAuthStore/sapd/scripts/extract-fp-engines.py out-auth-store/scripts/
           cp -R AppleAuthStore/patches/xnu/. out-auth-store/patches/xnu/
           SHA=$(git -C AppleAuthStore rev-parse HEAD)
           python3 - "$SHA" "$TARGET_PAGESIZE" "$SRC_REPO" "$TARGET_PLATFORM" <<'PY'
@@ -187,6 +288,7 @@ jobs:
           items = [
               info('lib/libunixnu_apple_auth_store.dylib', dylib_dst),
               info('bin/unixnu-anisetted', '/usr/local/bin/unixnu-anisetted'),
+              info('bin/unixnu-sapd', '/usr/local/bin/unixnu-sapd'),
           ]
           manifest = {
               'component': 'apple-auth-store',
@@ -201,6 +303,19 @@ jobs:
           (root / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
           print(json.dumps(manifest, indent=2))
           PY
+
+      - name: Ed25519 sign AppleAuthStore manifest (if OTA_SIGNING_KEY set)
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          if [ -n "${OTA_SIGNING_KEY:-}" ] && [ -f out-auth-store/manifest.json ]; then
+            python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install --quiet cryptography
+            python3 UniXNU-uke/scripts/sign-ota.py sign-manifest \
+              --key-env OTA_SIGNING_KEY \
+              --in out-auth-store/manifest.json \
+              --out out-auth-store/manifest.json.sig
+            cat out-auth-store/manifest.json.sig
+          fi
 
       - name: Upload AppleAuthStore artifact
         uses: actions/upload-artifact@v4

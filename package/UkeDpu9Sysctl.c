@@ -213,6 +213,25 @@ static int uke_dpu9_truetone_sysctl SYSCTL_HANDLER_ARGS {
     return uke_dpu9_set_truetone((int32_t)value);
 }
 
+extern uint32_t uke_battery_get_charge_limit(void) __attribute__((weak_import));
+extern int uke_battery_set_charge_limit(uint32_t limit_pct) __attribute__((weak_import));
+
+static int uke_charge_limit_sysctl SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+    int value = uke_battery_get_charge_limit ? (int)uke_battery_get_charge_limit() : 0;
+    const int error = sysctl_handle_int(oidp, &value, 0, req);
+    if (error || !req->newptr) return error;
+    if (kauth_cred_getuid(kauth_cred_get()) != 0) return EPERM;
+    if (value != 0 && (value < 60 || value > 100)) return EINVAL;
+    if (!uke_battery_set_charge_limit) return ENODEV;
+    return uke_battery_set_charge_limit((uint32_t)value);
+}
+
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_charge_limit,
+            CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            NULL, 0, uke_charge_limit_sysctl, "I",
+            "Hardware bypass charge limit percent via XM_PROP_NIGHT_CHARGING 0x37 (0=off, 60..100)");
+
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_dpu9_truetone,
             CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
             NULL, 0, uke_dpu9_truetone_sysctl, "I",

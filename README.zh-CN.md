@@ -29,7 +29,7 @@
 | **Adreno 732 GPU、`NativeMetal V2` V3b + PR #102 & `Adreno740` 16K SMMU Slab** | ✅ **Metal `10,561`** | Adreno 732 (`0x43030b00`) 运行 **`TongHuaQWQ/NativeMetal@7035cd1`**（A732 V3b：8 MiB HW-VSC / Binning VS / Empty-Tile Skip / Per-Draw SDS / Bpp 感知 768 KiB CCU / `air-v3+pso-v1` 持久化缓存 + **PR #102 Mesa `ir3_spill` 补丁根治 Safari/WebKit >2 GiB OOM 崩溃**）+ **`Adreno740` 16K 4×4K SMMU 页表 Slab**（省 75% GPU 页表 Wired RAM）+ 3.2 MiB LLCC + 9 档 DCVS + **`TurnipDarwinWSI` v13 Vulkan 1.4**；**Geekbench 6 Metal `10,561`**（`3-MRT +65.3%`，`F0` 零错） |
 | **DPU 9.x `DMA2+DMA3` MPO 直扫、3 层叠加、真硬件 VSync、原彩 & 独立自动亮度** | ✅ **`5.58 µs/flip`** | 官方 `GopFramebuffer@379eaa8` + `#30` **3 层硬件叠加**（`VIG0/VIG1` UBWC 4.0 + `DMA0` 1:1 光标）+ **SM7675 `DMA2+DMA3` 硬件 MPO 叠加层直扫**（`UkeDpu9Overlay`，实证 **`5.58 µs/flip`**）+ **QSEED4 v3.2 全部 12 寄存器硬件缩放与四向自动旋转** + **`INTID 115` 真硬件 VSync IRQ**（`disp_rej rej=0`、`ubwc_diag errs=0`）+ 原生 `CoreBrightness` 双半屏 `DSPP0/1` PCC 4.0 原彩/夜览 + **开机独立启动 `UkeAlsHidService` 自动亮度（不依赖磁吸键盘）** + 800-nit 背光 + 144 Hz |
 | **SM7675 Iris 3.0 VPU (`QcomIris@3944d59`)** | ✅ **444 MHz VPU** | 开机实证 `UKE Iris: PAS and HFI startup and shutdown passed (mvs0=444 MHz)`、`kern.vt_paravirt=2`、`VTIsHardwareDecodeSupported(avc1=True, hvc1=True, av01=False)`（严格按 SM7675 规格钳位 4K / `34,560 MB`，`UBWC_HBB=15`，10-bit 256 对齐） |
-| **存储（UFSHCI 4.0 MCQ）** | ✅ **3.22 GB/s 读** | 原生 8 队列无锁 UFSHCI 4.0 MCQ（`ShengUfs#21` 16K 页对齐修复，顺序读 **3.22 GB/s**、写 **2.85 GB/s**、4K 随机读 **80k IOPS**） |
+| **存储（UFSHCI 4.0 MCQ / 3.1 自适应）** | ✅ **3.22 GB/s 读** | 主力 256/512 GB UFS 4.0 满血 8 队列无锁 MCQ（`ShengUfs#21` 16K 页对齐，顺序读 **3.22 GB/s**、写 **2.85 GB/s**、4K 随机读 **80k IOPS**）；8+128 GB UFS 3.1 自动检测 `bSpecVersion < 0x0400` 回退 Legacy 单队列（防 OCS 4 写入报错，不影响 256 GB） |
 | **音频、Wi-Fi、AWDL 与蓝牙** | ✅ 真机实证 | 4×FS19xx 内建四扬声器（`LPAIF_VA` 4ch TDM）+ WCD939x SoundWire 内建麦（`48 kHz`，~30 ms 低延迟）+ WCN6750（`ath11k` AHB WB-IS 一致性 DMA，`awdl0` 在线，开机自动绑定原生 Wi-Fi 零 `DHCP-en0` 抢占）+ `QcaBluetooth`（3 Mbaud 蓝牙音频） |
 | **磁吸键盘套、原生触控板与电源管理** | ✅ 真机实证 | `nanosic,803` / `WN8030`（`MCU_Upgrade.bin` `82,740 B` + 国行 `devauth` TA `147,544 B` 迁入 `__UNIXNU_RO,__firmware` 零掉线）+ 原生 `AppleMultitouchDriver` 120 Hz 触控板 + 真深度休眠 / 磁吸合盖唤醒 + 正常重启、拔线关机与快充 |
 | **图形化授权、SEP AppVault 与 Gunyah EL2 虚拟化** | ✅ 真机实证 | Fail-Closed `MinimalAppleACM`（`acm=3`）+ `MinimalAppleSEP`（`sep=3`，QTEE + UFS RPMB + 非特权 UID 隔离 AppVault `UXP3`）+ `AppleKeyStoreState@2051df3` + `UkeGunyahService` ABI v2（`gunyah-probe=1`，按需 2 GiB 伪 CMA，16K macOS 内直启 4K ARM64 Linux SMP / Docker / `Gunyah-VK`） |
@@ -50,6 +50,7 @@
    - **纯 Linux 引擎（默认推荐，~8 分钟零排队，真机全功能实证 Run `52504140963`）**：Actions → **`build-uke-kernel-linux`** → Run workflow，产出 **`uke-kernel-min-linux`**（含 `kernel.macho`、`kernel.macho.sha256`、可选 Ed25519 `kernel.macho.sig`、`native/native.macho`、`kernel.json`）。
    - **macOS 原生引擎（备选）**：Actions → **`build-uke-kernel-min`** → Run workflow，产出同结构 **`uke-kernel-min`**。
    - 常用参数：`defconfig=uke-macos_defconfig`、`core_repository=TongHuaQWQ/UniXNU`、`core_ref=macos`、`skip_prelink=false`、`ram_sku=auto`（`auto`/`8g`/`12g` 产出同一份 8 GB 为主、自适应兼容 12 GB 的通用 16K 内核）、`include_apple_auth_store=false`（默认关闭，不拖慢内核出包）。
+   - **8+128 GB 机型说明**：直接复用同一份通用 16K 内核与 UEFI（驱动会自动识别 UFS 3.1 并回退 Legacy 单队列，不干扰 8+256 GB 主设备），**首次建盘只需通过 Actions → `build-uke-data-seed` 将 `data_gib` 设为 `80`**（勿用默认 `192`），详见 [`AGENTS.md §3.6`](AGENTS.md#36-storage-architecture-256-gb-ufs-40-primary-8128-gb-ufs-31-auto-compatible)。
 3. **独立编译 GPU 插件**（Actions → **`build-nativemetal-v2`** → Run workflow）：
    - 留空参数即自动按 `feeds.toml` 锁定编译 **`TongHuaQWQ/NativeMetal@7035cd1`**（Adreno 732 V3b HW-VSC + PR #102 Mesa `ir3_spill` 修复）+ pinned Mesa `85fda3b36405`。
    - 几分钟即可在 Artifacts 下载 **`uke-nativemetal-v2`**（`NativeAdrenoMetalV2.bundle` + SHA-256），**后续仅升级 GPU 驱动时无需重编内核**。
@@ -206,14 +207,19 @@ sudo codesign -s - -f /usr/local/bin/uke-vmm
 /usr/local/bin/uke-vmm info && /usr/local/bin/uke-vmm selftest
 ```
 
-### 3.4 常用内核实时遥测（`sysctl`）
+### 3.4 常用内核实时遥测与充电上限控制（`sysctl`）
 
 ```sh
 sysctl hw.pagesize hw.memsize \
        hw.unixnu_dpu_ubwc_scanout kern.unixnu_dpu9_ubwc_diag \
        kern.unixnu_disp_rej kern.unixnu_dpu9_dma_diag \
        kern.unixnu_gpu_dcvs kern.unixnu_cpu_sched kern.vt_paravirt \
-       vm.swapusage vm.swapin_iotier_boost
+       kern.unixnu_charge_limit vm.swapusage vm.swapin_iotier_boost
+
+# 硬件停充与外接旁路供电（基于原厂 XM_PROP_NIGHT_CHARGING 0x37）：
+sudo sysctl -w kern.unixnu_charge_limit=80    # 80% 停充转旁路直供
+sudo sysctl -w kern.unixnu_charge_limit=100   # 充满 100% 后停充旁路（不再微充）
+sudo sysctl -w kern.unixnu_charge_limit=0     # 关闭限制，恢复默认充电
 ```
 
 ### 3.5 安装 `UniXNU-Updater` 与可选 `UniXNU/AppleAuthStore`（含必需内核补丁）
@@ -223,6 +229,34 @@ sysctl hw.pagesize hw.memsize \
   1. 在 GitHub Actions 运行 **`build-apple-auth-store.yml`**，产出 `uke-apple-auth-store`（含 `libunixnu_apple_auth_store.dylib`、`unixnu-anisetted`、`manifest.json` 16K CDHash 与 `patches/xnu/`）；
   2. **必需内核补丁**：若启用 dylib 注入，请先在内核构建前幂等合入产物自带的 `patches/xnu/apple-auth-store-inject.patch` 与 `patches/xnu/csops-entitlements-teamid.patch`；
   3. **用户态安装与互斥**：先卸载旧版 `libuke_appleid.dylib` / `redwood_anisetted`，再将新版二进制与 `LaunchDaemon` 装到持久化 Data 卷（安装前先 `launchctl bootout` 再 `bootstrap`），并将 `manifest.json` 中的 16K CDHash 写入 `trust-registry.json` 随 `vendor_boot` 同步进 `kernel.macho.trustcache`。
+
+### 3.6 读取 `userdata` 尾部 32 MiB 持久内核日志（排查黑屏 / Panic / 断连）
+
+本仓库默认已开启 `log=1`（`UkeLastLog.c` + `ShengUfs`）：内核运行期间每 2 秒自动向 `userdata` 分区末尾 **32 MiB**（8192 个 4 KiB 块，约 68 分钟循环窗口，与 macOS 根/Data 卷隔离）写入一条 16 KiB 的 `UKELLOG1` 记录；若发生 Panic 也会暂存并在下次启动落盘。
+
+遇到无法进系统或无 SSH 时，可在 **TWRP / Recovery** 下读出日志：
+
+1. **成对刷回原厂 `boot_a` + `vendor_boot_a` 进入 TWRP**（UniXNU 的 `boot_a`/`vendor_boot_a` 无法直接启动 Recovery）：
+   ```sh
+   fastboot flash boot_a stock_boot_a.img
+   fastboot flash vendor_boot_a stock_vendor_boot_a.img
+   fastboot reboot recovery
+   ```
+2. **等待约 10 秒后通过 `adb` 导出 `userdata` 最后 32 MiB**（读取务必用 `skip=`，切勿误写 `of=/dev/block/...`）：
+   ```sh
+   adb shell 'size=$(blockdev --getsz /dev/block/by-name/userdata); \
+              skip=$((size/8-8192)); \
+              echo "size=$size skip=$skip"; \
+              dd if=/dev/block/by-name/userdata bs=4096 skip=$skip count=8192 of=/tmp/ukelog.bin'
+   adb pull /tmp/ukelog.bin ukelog-latest.bin
+   ```
+3. **使用本仓库自带的解码脚本还原并去重**：
+   ```sh
+   python3 tools/decode-ukelog.py ukelog-latest.bin -o boot-latest.log
+   awk '!seen[$0]++' boot-latest.log > boot-latest.unique.log
+   grep -aE "UkeLastLog:|UKE PANIC:|UKE TCH:|UKE WIFI|UKE BATTERY:" boot-latest.unique.log
+   ```
+4. **切回 macOS**：重新成对刷回 UniXNU 的 `boot_a` 和 `vendor_boot_a` 并 `fastboot reboot`（若想清除旧启动残留，可在 TWRP 用 `dd if=/dev/zero of=/dev/block/by-name/userdata bs=4096 seek=$skip count=8192` **只清零末尾 32 MiB**，切勿漏掉 `seek=$skip`）。
 
 ---
 
