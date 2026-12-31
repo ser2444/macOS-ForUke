@@ -3,15 +3,25 @@
 
 The generated source embeds vendor firmware bytes, so it lives only under build/ and is never committed. With no
 firmware present it emits an empty object and the touch probe stops before the download stage.
+
+Panel variant: stock uke ships two o82 panels -- CSOT (42 02 0b) and Tianma (36 02 0a) -- and the two
+Novatek NT36532 firmware bundles are not interchangeable. This fork builds the Tianma (TM) variant by
+default; set UKE_TOUCH_PANEL=csot to build the CSOT one instead.
 """
 import hashlib
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # o82 is this panel (DT msm_drm.dsi_display0=qcom,mdss_dsi_o82_…); the CSOT/TM variants come from the stock ODM image
 # (new-port/out/dna/odm/firmware). The TM alternative novatek_nt36532_o82_fw_tm.bin sits next to it.
-DEFAULT = ROOT / '.cache/firmware/novatek/novatek_nt36532_o82_fw_csot.bin'
+PANEL = (os.environ.get('UKE_TOUCH_PANEL') or 'tm').strip().lower()
+FIRMWARE = {
+    'csot': 'novatek_nt36532_o82_fw_csot.bin',
+    'tm': 'novatek_nt36532_o82_fw_tm.bin',
+}
+DEFAULT = ROOT / '.cache/firmware/novatek' / FIRMWARE.get(PANEL, FIRMWARE['csot'])
 OUT = ROOT / 'build/native-touch'
 
 
@@ -33,7 +43,8 @@ def main():
         head = ','.join(str(b) for b in sentinel)
         lines.append(f'{placement}const uint8_t native_touch_firmware[{slot_bytes}] = {{{head}}};')
     (OUT / 'NvtFirmware.c').write_text('\n'.join(lines) + '\n')
-    print(f'touch firmware object: {len(data)} bytes sha256 {hashlib.sha256(data).hexdigest()[:16] if data else "-"}')
+    digest = hashlib.sha256(data).hexdigest() if data else '-'
+    print(f'touch firmware object: panel={PANEL} file={path.name} bytes={len(data)} sha256 {digest}')
 
 
 if __name__ == '__main__':
