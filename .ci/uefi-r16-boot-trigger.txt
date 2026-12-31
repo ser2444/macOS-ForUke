@@ -1,0 +1,1 @@
+trigger build-uke-uefi with DarwinBoot r16-uke + hardware-tested minimal DTB (uefi-uke@uke build hook)
