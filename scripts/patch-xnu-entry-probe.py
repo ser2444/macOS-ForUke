@@ -47,7 +47,7 @@ PANIC_VA = 0xFFFFFFF00BF69B04      # _panic
 VINFO_VA = 0xFFFFFFF00C0A2970      # _vinfo
 PANIC_CAVE_END = 0xFFFFFFF00B9D0FF0
 CAVE_SIZE = 0x60
-CAVES = {1: 0xFFFFFFF00B9D0490, 2: 0xFFFFFFF00B9D04F0, 3: 0xFFFFFFF00B9D0550, 4: 0xFFFFFFF00B9D05B0}
+CAVES = {1: 0xFFFFFFF00B9D0500, 2: 0xFFFFFFF00B9D0560, 3: 0xFFFFFFF00B9D05C0, 4: 0xFFFFFFF00B9D0620}
 TIMEBASE = 19200000
 
 PAINT = """
@@ -140,8 +140,8 @@ def kernel_symbols(kernel):
     table = {}
     for line in subprocess.run([nm, '-n', kernel], capture_output=True, text=True, check=True).stdout.splitlines():
         parts = line.split()
-        # llvm-nm prints table headers and per-entry banners for an MH_FILESET kernel collection
-        # ("Symbols:" and friends); only an address-first triple is a symbol.
+        # llvm-nm prints table headers and per-entry banners for an MH_FILESET kernel collection;
+        # only an address-first triple is a symbol.
         if len(parts) == 3 and re.fullmatch(r'[0-9a-fA-F]+', parts[0]):
             table.setdefault(int(parts[0], 16), parts[2])
     return table
@@ -185,10 +185,9 @@ def assemble_c(source, va, workdir, symbols):
     # UNIXNU_UEFI is the Mu-Silicium checkout when the unixnu driver runs this script.
     font_dir = Path(os.environ.get('UNIXNU_UEFI') or ROOT / 'uefi-sheng') / 'Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib'
     if not (font_dir / 'Font.h').is_file():
-        # The device repository vendors the same BSD-licensed font table, so a
-        # payload build on Linux or a CI tree without a Mu-Silicium checkout
-        # can still patch the panic screen.
-        font_dir = ROOT / 'scripts'
+        raise SystemExit('Panic screen requires Mu-Silicium FrameBufferSerialPortLib/Font.h; '
+                         'set --uefi PATH or [build] uefi in unixnu.local.toml '
+                         '(UNIXNU_UEFI for direct script calls)')
     obj, elf, binary = (workdir / name for name in ('panic.o', 'panic.elf', 'panic.bin'))
     definitions = []
     for macro, name, width in (('MAX_MEM', '_max_mem', 8),
@@ -200,34 +199,12 @@ def assemble_c(source, va, workdir, symbols):
                 for base, size, _, _ in SEGMENTS):
             raise SystemExit(f'Missing or invalid diagnostic symbol {name}')
         definitions.append(f'-D{macro}={address:#x}UL')
-    # Optional: the board's banner buffer for the panic message (kits/uke/BootProgress.c); kernels without it get 0 (no copy).
+    # Optional: the board's banner buffer for the panic message (kits/sheng/BootProgress.c); kernels without it get 0 (no copy).
     text = symbols.get('_boot_progress_panic_text')
     if text is not None:
         if not any(base <= text and text + 256 <= base + size for base, size, _, _ in SEGMENTS):
             raise SystemExit('Invalid _boot_progress_panic_text')
         definitions.append(f'-DPANIC_TEXT={text:#x}UL')
-    # Optional: disableConsoleOutput, so the console (still drawn by the other CPUs onto the same frame buffer) cannot overwrite
-    # the panic text after it is drawn.
-    quiet = symbols.get('_disableConsoleOutput')
-    if quiet is not None:
-        if quiet % 4 or not any(base <= quiet and quiet + 4 <= base + size for base, size, _, _ in SEGMENTS):
-            raise SystemExit('Invalid _disableConsoleOutput')
-        definitions.append(f'-DPANIC_QUIET={quiet:#x}UL')
-    # Optional: the board's panic shadow and its length word, so the probe's heartbeat thread can print the message after the panic
-    # screen has parked the panicking CPU.
-    shadow = symbols.get('_uke_panic_shadow')
-    if shadow is not None and any(base <= shadow and shadow + 1024 <= base + size for base, size, _, _ in SEGMENTS):
-        definitions.append(f'-DPANIC_SHADOW={shadow:#x}UL')
-        length = symbols.get('_uke_panic_shadow_len')
-        if length is not None and length % 4 == 0 and any(base <= length and length + 4 <= base + size for base, size, _, _ in SEGMENTS):
-            definitions.append(f'-DPANIC_SHADOW_LEN={length:#x}UL')
-    # Optional: UkeLastLog's pram staging, called from the panic screen because the
-    # normal panic funnel (which used to call it) is redirected to this screen.
-    flush = symbols.get('_uke_panic_flush')
-    if flush is not None:
-        if flush % 4 or not any(base <= flush < base + size for base, size, _, _ in SEGMENTS):
-            raise SystemExit('Invalid _uke_panic_flush')
-        definitions.append(f'-DUKE_PANIC_FLUSH={flush:#x}UL')
     subprocess.run([clang, '--target=aarch64-none-elf', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
                     '-mgeneral-regs-only', '-fno-pic', '-mcmodel=tiny', '-Oz', f'-DVINFO={VINFO_VA:#x}UL',
                     *definitions, f'-I{font_dir}', '-c', source, '-o', obj], check=True)
