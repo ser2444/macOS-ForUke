@@ -1,6 +1,7 @@
 """First-install release gates on the final kernel collection, not the bootstrap."""
 import hashlib
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -17,9 +18,15 @@ DRIVERS = {
     'audio': (b'ShengAudio', b'UKE AUDIO'),
     'keyboard auth': (b'devauth',),
 }
+TOUCH_FIRMWARE = {
+    'csot': 'novatek/novatek_nt36532_o82_fw_csot.bin',
+    'tm': 'novatek/novatek_nt36532_o82_fw_tm.bin',
+}
+# Keep in sync with scripts/gen-touch-firmware.py (same UKE_TOUCH_PANEL default).
+TOUCH_PANEL = (os.environ.get('UKE_TOUCH_PANEL') or 'tm').strip().lower()
 BLOBS = ['uke-gpu/gen71100_gmu.bin', 'uke-gpu/gen71100_sqe.fw', 'uke-gpu/gen71100_zap.mbn',
          'nanosic/MCU_Upgrade.bin', 'sensors/uke-sensors.pack', 'uke-video-4.0.4/vpu30_2v.mbn',
-         'novatek/novatek_nt36532_o82_fw_csot.bin']
+         TOUCH_FIRMWARE.get(TOUCH_PANEL, TOUCH_FIRMWARE['tm'])]
 
 
 def audit(data, firmware):
