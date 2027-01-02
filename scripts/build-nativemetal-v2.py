@@ -231,7 +231,8 @@ def main() -> None:
     files = [
         *((path, air_flags) for path in sorted((compiler / 'src').glob('*.cpp'))),
         *((path, []) for path in sorted((pm4 / 'src').glob('*.cpp'))),
-        (frontend / f'{BUNDLE}.mm', frontend_flags),
+        *((path, frontend_flags) for path in sorted(frontend.glob('*.mm'))),
+        *((path, []) for path in sorted(frontend.glob('*.cpp'))),
     ]
 
     def compile_source(entry):
