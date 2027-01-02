@@ -1,7 +1,7 @@
 name: validate
 
 # Fast push checks. The macOS kernel build is expensive and lives in
-# build-kernel.yml, which is dispatch-only. This workflow catches the errors
+# build-kernel-linux.yml, which is dispatch-only. This workflow catches the errors
 # that used to surface only after a kernel build: malformed workflow/toml,
 # broken shell or Python syntax, and a patch series that no longer applies in
 # the kernel build's order.
@@ -19,7 +19,7 @@ on:
       - 'package/**'
       - 'patches/**'
       - 'scripts/**'
-      - 'docs/MACOS-BUILD.md'
+      - 'docs/build/MACOS-BUILD.md'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -83,6 +83,13 @@ jobs:
           find scripts -name '*.py' -print0 | xargs -0 python3 -m py_compile
           echo 'ok shell and python syntax'
           python3 scripts/check-16k-contract.py
+
+      - name: Check first-install packaging and rejection paths
+        working-directory: UniXNU-uke
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          python3 -m unittest discover -s scripts/first-install
 
       - name: Check the Adreno 732 profile and generated headers
         working-directory: UniXNU-uke

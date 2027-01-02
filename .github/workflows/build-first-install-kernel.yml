@@ -1,0 +1,27 @@
+name: First install kernel
+run-name: kernel-${{ inputs.pair }}
+on:
+  workflow_dispatch:
+    inputs:
+      pair:
+        description: Shared first-install ID (letters, digits, hyphen, underscore)
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          PAIR: ${{ inputs.pair }}
+        run: |
+          [[ "$PAIR" =~ ^[a-zA-Z0-9_-]{1,40}$ ]] || exit 1
+  kernel:
+    needs: validate
+    uses: ./.github/workflows/build-kernel-linux.yml
+    with:
+      pair: ${{ inputs.pair }}
+      defconfig: uke-macos_defconfig
+      core_ref: daafee36c6f16d3d0734cf403170e074755ea6cb
+      artifact_name: kernel-${{ inputs.pair }}-${{ github.sha }}

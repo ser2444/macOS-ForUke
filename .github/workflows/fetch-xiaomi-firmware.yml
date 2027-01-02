@@ -7,7 +7,7 @@ name: fetch-xiaomi-firmware
 # before the job exits.
 #
 # Can be run standalone (workflow_dispatch) or called automatically as a prep job
-# by build-kernel.yml, build-kernel-min.yml, and package.yml (workflow_call).
+# by build-kernel-linux.yml (workflow_call), including runs via build-kernel-min.yml.
 
 on:
   workflow_dispatch:
@@ -30,7 +30,7 @@ on:
       cache_key:
         description: 'Cache key suffix (bump when updating firmware)'
         required: false
-        default: 'v3-cn'
+        default: 'v4-cn'
   workflow_call:
     inputs:
       rom:
@@ -52,7 +52,7 @@ on:
         description: 'Cache key suffix'
         type: string
         required: false
-        default: 'v3-cn'
+        default: 'v4-cn'
       checkout_path:
         description: 'Checkout directory path matching the caller workflow'
         type: string
@@ -68,7 +68,7 @@ jobs:
     timeout-minutes: 30
     env:
       CHECKOUT_PATH: ${{ inputs.checkout_path || 'UniXNU-uke' }}
-      CACHE_KEY: ${{ inputs.cache_key || 'v3-cn' }}
+      CACHE_KEY: ${{ inputs.cache_key || 'v4-cn' }}
 
     steps:
       - name: Check out the device repository
@@ -81,7 +81,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ inputs.checkout_path || 'UniXNU-uke' }}/.cache/firmware
-          key: uke-xiaomi-firmware-${{ inputs.checkout_path || 'UniXNU-uke' }}-${{ inputs.cache_key || 'v3-cn' }}
+          key: uke-xiaomi-firmware-${{ inputs.checkout_path || 'UniXNU-uke' }}-${{ inputs.cache_key || 'v4-cn' }}
 
       - name: Install partition extraction tools (erofs-utils, mtools, zstd)
         if: steps.fw-cache.outputs.cache-hit != 'true'
@@ -90,7 +90,6 @@ jobs:
           sudo apt-get install -y -qq erofs-utils mtools e2fsprogs zstd
 
       - name: Stream Recovery ROM partitions from Xiaomi CDN and extract firmware
-        id: extract
         if: steps.fw-cache.outputs.cache-hit != 'true'
         working-directory: ${{ inputs.checkout_path || 'UniXNU-uke' }}
         env:
@@ -104,25 +103,13 @@ jobs:
             args+=(--url "$ROM_URL")
           fi
           python3 scripts/fetch-xiaomi-firmware.py "${args[@]}"
-          if [ -d .cache/firmware/uke-gpu ] && [ -n "$(ls -A .cache/firmware/uke-gpu 2>/dev/null)" ]; then
-            echo "has_gpu=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_gpu=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save GPU firmware cache (for legacy uke-gpu-firmware-* restores)
-        if: steps.fw-cache.outputs.cache-hit != 'true' && steps.extract.outputs.has_gpu == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ inputs.checkout_path || 'UniXNU-uke' }}/.cache/firmware/uke-gpu
-          key: uke-gpu-firmware-${{ inputs.cache_key || 'v3-cn' }}
 
       - name: Save full Xiaomi firmware cache
         if: steps.fw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ inputs.checkout_path || 'UniXNU-uke' }}/.cache/firmware
-          key: uke-xiaomi-firmware-${{ inputs.checkout_path || 'UniXNU-uke' }}-${{ inputs.cache_key || 'v3-cn' }}
+          key: uke-xiaomi-firmware-${{ inputs.checkout_path || 'UniXNU-uke' }}-${{ inputs.cache_key || 'v4-cn' }}
 
       - name: Clean up extracted firmware and temp files
         if: always()

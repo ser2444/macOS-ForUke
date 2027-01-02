@@ -336,45 +336,19 @@ The consequence for the GPU work is the one described above: uke's *kernel*
 sees the reduced ADT, not the `vendor_boot` DTB that the flashed image still
 carries.
 
-### 1. Seed the private firmware (needed for modes 7 and above)
+### 1. Firmware and test kernel
 
-The three `gen71100_*` files are not in Git. Either:
+The instructions below record the historical GPU probe setup. For current
+16 KiB installations follow the [Actions guide](build/BUILD-GITHUB-ACTIONS.md).
+The Linux kernel build fetches the CN firmware automatically through
+`fetch-xiaomi-firmware.yml`. No split firmware secrets are needed.
 
-- put them in `.cache/firmware/uke-gpu/` and build on a Mac locally, or
-- copy them into the repository Actions cache once:
+### 2. Historical probe configurations
 
-```sh
-# in the device repository; .cache/firmware/uke-gpu holds the three files
-tar -czf /tmp/uke-gpu-firmware.tar.gz -C .cache/firmware/uke-gpu \
-    gen71100_sqe.fw gen71100_gmu.bin gen71100_zap.mbn
-base64 -w0 /tmp/uke-gpu-firmware.tar.gz > /tmp/uke-gpu-firmware.b64
-# GitHub caps one Actions secret at 48 KB and this base64 is ~120 KB: split it.
-split -b 40143 -d -a 1 /tmp/uke-gpu-firmware.b64 /tmp/uke-gpu-firmware.b64.
-gh secret set UKE_GPU_FIRMWARE_B64_1 < /tmp/uke-gpu-firmware.b64.0
-gh secret set UKE_GPU_FIRMWARE_B64_2 < /tmp/uke-gpu-firmware.b64.1
-gh secret set UKE_GPU_FIRMWARE_B64_3 < /tmp/uke-gpu-firmware.b64.2
-gh workflow run seed-gpu-firmware.yml --ref uke-gpu -f key=v1
-```
-
-The seed workflow joins the three secrets before decoding, so the archive
-never exists in Git. `build-kernel.yml` restores `uke-gpu-firmware-*` for the
-two GPU defconfigs and the kit builder verifies every pin before embedding.
-Without the cache the kernel still builds, but the GMU cold start refuses.
-The workflow file has to exist on the default branch before `gh workflow run`
-can dispatch it, which is why `main` carries a copy of the CI file only.
-
-### 2. Build the test kernel
-
-```sh
-gh workflow run build-kernel.yml -f defconfig=uke-gpu-userland_defconfig
-gh run list --workflow build-kernel.yml --limit 1
-gh run download <run-id> -n uke-kernel-full -D ~/uke-port/ci/uke-kernel-gpu
-```
-
-`uke-gpu-userland_defconfig` is the userland/Data/union configuration plus
-NativeAdreno; it reaches the display/GPU probe in the normal boot path. The
-build also produces the A732 headers and the accelerator. `uke-gpu_defconfig`
-is the smaller stage-6 build used for compile/link validation.
+`uke-gpu-userland_defconfig` and `uke-gpu_defconfig` were used for the
+userland probe and stage-6 compile tests respectively. The old payload
+example assumes an existing test kernel. For current Metal updates see
+[GPU packaging](build/GPU-ADDON.md).
 
 ### 3. Build the payload and vendor_boot (Linux)
 
@@ -477,16 +451,8 @@ designed.
 
 ## Building and checking
 
-The GPU configuration is built by the existing macOS kernel workflow:
-
-```sh
-gh workflow run build-kernel.yml -f defconfig=uke-gpu_defconfig
-```
-
-The full job restores `UniXNU-uke/.cache`; put the three files in
-`.cache/firmware/uke-gpu/` before the run to embed them. Without them the job
-still proves the A732 compile, link and header generation. The push-time
-`ci.yml` runs the Linux host checks above.
+The current Linux kernel build uses the full Xiaomi firmware cache.
+The push-time `ci.yml` runs the Linux host checks above.
 
 On a device boot the probe still uses the existing gated arguments:
 

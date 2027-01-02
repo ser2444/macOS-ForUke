@@ -284,7 +284,7 @@ evidence = [
 id = "packaging"
 status = "host-verified"
 components = ["DarwinBoot", "XnuPrelink", "VerifiedRoot"]
-paths = ["board.toml", "scripts/build-session-image.sh", "scripts/package.sh", ".github/workflows/package.yml"]
+paths = ["board.toml", "scripts/build-session-image.sh", "scripts/package.sh"]
 inputs = ["Stock vendor_boot DTB with the board's dtb_node patches (splash reservation, payload at 0x1000000).",
   "Trust cache bundle and the recorded Data seed.",
   "The UniXNU checkout as a sibling of this repository (board.toml [package] unixnu = ../UniXNU), the SM7675 SoC layer as another sibling (feeds.toml sm7675 local = ../UniXNU-sm7675-common) and the uefi-uke firmware checkout as a third (--uefi ../uefi-uke)."]
@@ -302,7 +302,7 @@ findings = ["The v4 header parsing and the existing-/chosen fdtput tolerance sta
   "The deps step settled two values board.toml had recorded as inherited: the 26C5035r manifest does carry Cryptex1,AppTrustCache (extracted as Firmware/141-22106-021.dmg.trustcache), and the KernelCache member decompresses to 124,518,400 bytes whose sha256 is exactly the pinned d1003b51... (Mach-O cputype 0x100000c, cpusubtype 0xc0000002, i.e. arm64e). The 'INHERITED, NOT MEASURED HERE' note above that pin in board.toml is therefore obsolete.",
   "The 26C5035r StaticTrustCache member hashes to 6bc49e0dffade1c61401fd3e087636627f1ae7eca26df9b8890b1cb78ffb2963 (445,681 bytes), which is the replacement for the commented-out 25F84 pin 7416ca4f... in [payload] trust_cache_sha256. It is left unset: payload.py applies that list only to a cache passed with --trust-cache.",
   "deps rewrites unixnu.lock on every run (its xnu pin moves from d8b8029 to the profile's ac9718fb, and the macos-27.3-26C5035r run adds IOHIDFamily and repins AvailabilityVersions, libdispatch, libplatform and libpthread). The working tree was restored, so unixnu.lock still carries the pre-adoption pins and needs one deliberate refresh.",
-  ".github/workflows/package.yml needs a fourth checkout: feeds.toml declares the SM7675 layer as a local sibling and feeds.resolve_soc() raises 'soc sm7675: <path> is not a directory' instead of falling back to the git pin, so UniXNU-sm7675-common has to be checked out beside the device repository — the same defect class build-kernel-min.yml documents for a clean runner."]
+  "Local packaging needs UniXNU-sm7675-common beside the device repository to resolve the local SM7675 feed."]
 completion = ["payload.img contains unixnu.toml, kernel.macho and its ADT; boot.img boots from the stock DTB.",
   "scripts/package.sh --check --os <profile> passes for every configuration [package.defconfig] declares."]
 limits = ["Host-only verification; the platform seed is not stored in any repository and was substituted for the structural build.",

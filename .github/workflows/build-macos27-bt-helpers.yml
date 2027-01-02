@@ -17,32 +17,28 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
+    env:
+      XNU_LINUX_PREFIX: /home/runner/.local/xnu-linux
     steps:
-      - name: Select Xcode
-        run: |
-          for x in /Applications/Xcode_16*.app /Applications/Xcode.app; do
-            if [ -d "$x/Contents/Developer" ]; then
-              sudo xcode-select -s "$x/Contents/Developer"
-              break
-            fi
-          done
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-path
+      - uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.qca_bt_repo || 'Allenwdk/QcaBluetooth' }}
+          ref: ${{ inputs.qca_bt_ref || 'a84d7d3117af0e8d723ce7350d247fbec3939a25' }}
+          path: qca-bt
+          persist-credentials: false
+      - name: Set up Darwin cross toolchain
+        uses: ./UniXNU-uke/.github/actions/darwin-linux
 
-      - name: Clone QcaBluetooth
+      - name: Build and sign arm64e Bluetooth helpers
         run: |
-          git clone "https://github.com/${{ inputs.qca_bt_repo || 'Allenwdk/QcaBluetooth' }}.git" qca-bt
-          git -C qca-bt checkout "${{ inputs.qca_bt_ref || 'a84d7d3117af0e8d723ce7350d247fbec3939a25' }}"
-
-      - name: Build signed BlueTool and QcaBTType0.dylib for macOS 27.3
-        run: |
-          mkdir -p out
-          python3 qca-bt/tools/build-bluetool.py --output out --os macos27
-          python3 qca-bt/tools/build-type0.py --output out --os macos27
-          ls -la out/
-          cat out/report.json
-          cat out/type0-report.json
+          export DARWIN_LD="$XNU_LINUX_PREFIX/cctools/bin/ld"
+          export PATH="$RUNNER_TEMP/nativemetal-bin:$PATH"
+          python3 UniXNU-uke/scripts/linux/build-bt-helpers.py qca-bt out
+          cat out/report.json out/type0-report.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

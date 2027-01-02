@@ -14,9 +14,7 @@ kit = "uke"                      # the package/ of this repository appears as ki
 # repository's templates/package.sh copied unchanged, and it reads exactly one board value here — the
 # path of the driver. Everything else the run needs comes from the sections below and the profile.
 [package]
-# The UniXNU checkout beside this repository. Both layouts this board is built in are siblings: the
-# workspace (work/push/macOS-ForUke + work/push/UniXNU) and .github/workflows/package.yml, which
-# checks the device repository out as `device/` and the core as `UniXNU/` next to it.
+# scripts/package.sh resolves the local core checkout relative to this device repository.
 unixnu = "../UniXNU"
 # The `boot` partition of this unit, from `fastboot getvar all` (docs/STATE.md §18: boot_a/b and
 # vendor_boot_a/b are 0x6000000 each, 96 MiB). verify refuses a larger boot.img; the shim + firmware

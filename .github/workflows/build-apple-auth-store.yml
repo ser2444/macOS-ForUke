@@ -1,9 +1,14 @@
 name: build-apple-auth-store
 
-# Standalone macOS CI workflow to build & test UniXNU/AppleAuthStore
-# (libunixnu_apple_auth_store.dylib + unixnu-anisetted, arm64e, 16 KiB codesign pagesize)
-# for macOS 27.3 (default) or iOS/iPadOS 27, and emit manifest.json (SHA-256 + 16K CDHash)
-# for UniXNU-Updater trust-registry.json.
+# Standalone CI workflow to build UniXNU/AppleAuthStore
+# (libunixnu_apple_auth_store.dylib + unixnu-anisetted + unixnu-sapd + unixnu-nacd,
+# arm64/arm64e, 16 KiB codesign pagesize) for macOS 27.3 (default) or iOS/iPadOS 27,
+# and emit manifest.json (SHA-256 + 16K CDHashes) for UniXNU-Updater trust-registry.json.
+#
+# Default macOS/arm64e builds run on ubuntu-latest (Linux cross-build with the
+# shared Darwin toolchain + ldid, no macOS runner queue). The original macOS
+# build (with the full host unit tests including Apple XPC) is kept for testing:
+# dispatch with build_macos=true. iOS builds still require the macOS runner.
 
 on:
   workflow_call:
@@ -14,9 +19,9 @@ on:
         default: 'UniXNU/AppleAuthStore'
         type: string
       auth_store_ref:
-        description: 'AppleAuthStore branch or commit'
+        description: 'AppleAuthStore branch, PR ref, or commit (PR #12 adds unixnu-nacd + persistent serial)'
         required: false
-        default: 'main'
+        default: 'refs/pull/12/head'
         type: string
       platform:
         description: 'Target Apple OS platform (macos for macOS 27.3 uke; ios for iOS/iPadOS 27)'
@@ -28,6 +33,11 @@ on:
         required: false
         default: '16384'
         type: string
+      build_macos:
+        description: 'Run the original macOS build + host tests instead of the Linux build (macOS testing; ios always uses macOS)'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       auth_store_repo:
@@ -35,9 +45,9 @@ on:
         required: false
         default: 'UniXNU/AppleAuthStore'
       auth_store_ref:
-        description: 'AppleAuthStore branch or commit'
+        description: 'AppleAuthStore branch, PR ref, or commit'
         required: false
-        default: 'main'
+        default: 'refs/pull/12/head'
       platform:
         description: 'Target Apple OS platform'
         required: false
@@ -54,6 +64,11 @@ on:
         options:
           - '16384'
           - '4096'
+      build_macos:
+        description: 'Run the original macOS build + host tests instead of the Linux build (for macOS-specific testing)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -64,9 +79,11 @@ env:
   HOMEBREW_NO_ENV_HINTS: 1
   TARGET_PLATFORM: ${{ inputs.platform || 'macos' }}
   TARGET_PAGESIZE: ${{ inputs.pagesize || '16384' }}
+  XNU_LINUX_PREFIX: /home/runner/.local/xnu-linux
 
 jobs:
   apple-auth-store:
+    if: ${{ inputs.build_macos || (inputs.platform || 'macos') == 'ios' }}
     runs-on: macos-15
     timeout-minutes: 60
 
@@ -77,25 +94,27 @@ jobs:
           path: UniXNU-uke
           sparse-checkout: |
             scripts/sign-ota.py
+            scripts/linux/apple-auth-store-adapt.py
           sparse-checkout-cone-mode: false
 
       - name: Check out AppleAuthStore
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.auth_store_repo || 'UniXNU/AppleAuthStore' }}
-          ref: ${{ inputs.auth_store_ref || 'main' }}
+          ref: ${{ inputs.auth_store_ref || 'refs/pull/12/head' }}
           path: AppleAuthStore
 
-      - name: Install build dependencies (cmake, ninja)
+      - name: Install build dependencies (cmake, ninja, pkg-config)
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if brew install cmake ninja; then break; fi
+            if brew install cmake ninja pkg-config; then break; fi
             brew update --quiet || true
             sleep $((attempt * 10))
           done
           cmake --version
           ninja --version
+          pkg-config --version
           if [ "$TARGET_PLATFORM" = "macos" ]; then
             xcrun --sdk macosx --show-sdk-path
           else
@@ -120,118 +139,20 @@ jobs:
         working-directory: AppleAuthStore
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
+          python3 "$GITHUB_WORKSPACE/UniXNU-uke/scripts/linux/apple-auth-store-adapt.py"
 
-          # 1. Adapt scripts/build-compat.py for macOS arm64e + persistent Data-volume install_name
-          p_compat = Path('scripts/build-compat.py')
-          s = p_compat.read_text(encoding='utf-8')
-          s = s.replace("'iphoneos'", "'macosx'")
-          s = s.replace('arm64-ios, arm64e-ios', 'arm64-macos, arm64e-macos')
-          s = s.replace("'/usr/lib/libunixnu_apple_auth_store.dylib'",
-                        "'/Library/Application Support/UniXNU/AppleAuthStore/libunixnu_apple_auth_store.dylib'")
-          p_compat.write_text(s, encoding='utf-8')
-
-          # 2. Adapt scripts/build-anisetted.py for macOS arm64e SDK
-          p_ani = Path('scripts/build-anisetted.py')
-          s2 = p_ani.read_text(encoding='utf-8')
-          s2 = s2.replace("'iphoneos'", "'macosx'")
-          s2 = s2.replace('arm64e-apple-ios27.0', 'arm64e-apple-macos15.0')
-          s2 = s2.replace('arm64e-apple-ios17.0', 'arm64e-apple-macos15.0')
-          p_ani.write_text(s2, encoding='utf-8')
-
-          # 3. Adapt sapd/scripts/build-sapd.py for macOS pure arm64 SDK (Unicorn JIT requires non-PAC arm64)
-          p_sapd = Path('sapd/scripts/build-sapd.py')
-          s3 = p_sapd.read_text(encoding='utf-8')
-          s3 = s3.replace("'iphoneos'", "'macosx'")
-          s3 = s3.replace('arm64-apple-ios17.0', 'arm64-apple-macos15.0')
-          p_sapd.write_text(s3, encoding='utf-8')
-
-          # 4. Adapt compat_policy.h & AppleAuthStoreCompat.mm for macOS 27.3 process names
-          #    (iOS uses "AppStore" / "Preferences", whereas macOS uses "App Store" /
-          #     "System Settings" / "AppleIDSettings" / "com.apple.iCloudHelper" / "storeuid" / "commerce")
-          p_pol = Path('compat/compat_policy.h')
-          sp = p_pol.read_text(encoding='utf-8')
-          sp = sp.replace(
-              '\t\t"AppStore",\n\t\t"accountsd",',
-              '\t\t"AppStore",\n\t\t"App Store",\n\t\t"storeuid",\n\t\t"storekitagent",\n\t\t"storeaccountd",\n\t\t"storeassetd",\n\t\t"storedownloadd",\n\t\t"commerce",\n\t\t"accountsd",',
-          )
-          sp = sp.replace(
-              '\t\t"AppStore",\n\t\t"Preferences",',
-              '\t\t"AppStore",\n\t\t"App Store",\n\t\t"Preferences",\n\t\t"System Settings",\n\t\t"AppleIDSettings",\n\t\t"com.apple.iCloudHelper",\n\t\t"storeuid",\n\t\t"storekitagent",\n\t\t"storeaccountd",\n\t\t"commerce",',
-          )
-          p_pol.write_text(sp, encoding='utf-8')
-
-          p_mm = Path('compat/AppleAuthStoreCompat.mm')
-          sm = p_mm.read_text(encoding='utf-8')
-          if '#include <ifaddrs.h>' not in sm:
-              sm = '#include <ifaddrs.h>\n#include <net/if_dl.h>\n' + sm
-          anchor = '\tconst char *pn = getprogname();\n\tif (pn != NULL && *pn != \'\\0\') {\n\t\tstrlcpy(g_proc, pn, sizeof(g_proc));\n\t}\n'
-          assert anchor in sm, 'Missing getprogname() anchor in AppleAuthStoreCompat.mm'
-          alias_block = anchor + (
-              '\tif (strcmp(g_proc, "App Store") == 0) {\n'
-              '\t\tstrlcpy(g_proc, "AppStore", sizeof(g_proc));\n'
-              '\t} else if (strcmp(g_proc, "System Settings") == 0 ||\n'
-              '\t           strcmp(g_proc, "AppleIDSettings") == 0 ||\n'
-              '\t           strcmp(g_proc, "com.apple.iCloudHelper") == 0) {\n'
-              '\t\tstrlcpy(g_proc, "Preferences", sizeof(g_proc));\n'
-              '\t}\n'
-          )
-          sm = sm.replace(anchor, alias_block, 1)
-          # 5. Hook +[AMSDevice deviceGUID] on macOS when en0 is not IOPrimaryInterface
-          hook_anchor = '\t\tcnt += rw_hook_method("AMSPurchaseRequestEncoder", "encodeRequest", false, (IMP)hook_ams_encode_purchase, (IMP *)&orig_ams_encode_purchase) ? 1 : 0;\n'
-          assert hook_anchor in sm, 'Missing AMSPurchaseRequestEncoder anchor in AppleAuthStoreCompat.mm'
-          guid_fn = (
-              '\nstatic NSString *(*orig_ams_device_guid)(id, SEL);\n'
-              'static NSString *hook_ams_device_guid(id self, SEL _cmd) {\n'
-              '\tNSString *orig = orig_ams_device_guid != NULL ? orig_ams_device_guid(self, _cmd) : nil;\n'
-              '\tif ([orig isKindOfClass:[NSString class]] && orig.length >= 12) return orig;\n'
-              '\tstatic NSString *cachedGuid = nil;\n'
-              '\tstatic dispatch_once_t onceToken;\n'
-              '\tdispatch_once(&onceToken, ^{\n'
-              '\t\tstruct ifaddrs *ifap = NULL;\n'
-              '\t\tif (getifaddrs(&ifap) == 0 && ifap != NULL) {\n'
-              '\t\t\tfor (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {\n'
-              '\t\t\t\tif (ifa->ifa_name == NULL || strcmp(ifa->ifa_name, "en0") != 0) continue;\n'
-              '\t\t\t\tif (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_LINK) continue;\n'
-              '\t\t\t\tconst struct sockaddr_dl *sdl = (const struct sockaddr_dl *)ifa->ifa_addr;\n'
-              '\t\t\t\tif (sdl->sdl_alen == 6) {\n'
-              '\t\t\t\t\tconst uint8_t *m = (const uint8_t *)LLADDR(sdl);\n'
-              '\t\t\t\t\tif (m[0] || m[1] || m[2] || m[3] || m[4] || m[5]) {\n'
-              '\t\t\t\t\t\tcachedGuid = [NSString stringWithFormat:@"%02X%02X%02X%02X%02X%02X", m[0], m[1], m[2], m[3], m[4], m[5]];\n'
-              '\t\t\t\t\t\tbreak;\n'
-              '\t\t\t\t\t}\n'
-              '\t\t\t\t}\n'
-              '\t\t\t}\n'
-              '\t\t\tfreeifaddrs(ifap);\n'
-              '\t\t}\n'
-              '\t\tif (cachedGuid == nil) {\n'
-              '\t\t\tNSData *sd = [NSData dataWithContentsOfFile:@"/private/var/db/unixnu-auth/adi/state.json"];\n'
-              '\t\t\tif (sd != nil) {\n'
-              '\t\t\t\tNSDictionary *j = [NSJSONSerialization JSONObjectWithData:sd options:0 error:nil];\n'
-              '\t\t\t\tNSString *hw = [j isKindOfClass:[NSDictionary class]] ? j[@"hw_hex"] : nil;\n'
-              '\t\t\t\tif ([hw isKindOfClass:[NSString class]] && hw.length >= 12) cachedGuid = [[hw substringToIndex:12] uppercaseString];\n'
-              '\t\t\t}\n'
-              '\t\t}\n'
-              '\t});\n'
-              '\treturn cachedGuid;\n'
-              '}\n'
-          )
-          pos = sm.find(hook_anchor)
-          fn_start = sm.rfind('\nstatic void\n', 0, pos)
-          sm = sm[:fn_start] + '\n' + guid_fn + sm[fn_start:]
-          sm = sm.replace(hook_anchor, hook_anchor + '\t\tcnt += rw_hook_method("AMSDevice", "deviceGUID", true, (IMP)hook_ams_device_guid, (IMP *)&orig_ams_device_guid) ? 1 : 0;\n', 1)
-          p_mm.write_text(sm, encoding='utf-8')
-          print('[OK] Adapted build scripts + macOS 27.3 process aliases + AMSDevice.deviceGUID fallback')
-          PY
-
-      - name: Restore Unicorn static archive cache (for unixnu-sapd)
+      - name: Restore Unicorn & nacd static archive cache
         uses: actions/cache@v4
         with:
-          path: AppleAuthStore/.cache/unicorn-sapd
-          key: unicorn-v2.1.1-${{ env.TARGET_PLATFORM }}-arm64-v1
+          path: |
+            AppleAuthStore/.cache/unicorn-sapd
+            AppleAuthStore/.cache/nacd
+          key: unicorn-v2.1.1-nacd-${{ env.TARGET_PLATFORM }}-arm64-v2
+          restore-keys: |
+            unicorn-v2.1.1-nacd-${{ env.TARGET_PLATFORM }}-arm64-
+            unicorn-v2.1.1-${{ env.TARGET_PLATFORM }}-arm64-
 
-      - name: Build libunixnu_apple_auth_store.dylib, unixnu-anisetted & unixnu-sapd
+      - name: Build libunixnu_apple_auth_store.dylib, unixnu-anisetted, unixnu-sapd & unixnu-nacd
         working-directory: AppleAuthStore
         run: |
           set -euo pipefail
@@ -243,6 +164,9 @@ jobs:
             python3 scripts/build-anisetted.py --output build/bin/unixnu-anisetted --pagesize "$TARGET_PAGESIZE" --sign
           fi
           python3 sapd/scripts/build-sapd.py --cache-dir .cache/unicorn-sapd --output build/bin/unixnu-sapd --pagesize "$TARGET_PAGESIZE" --sign
+          if [ -f nacd/scripts/build-nacd.py ]; then
+            python3 nacd/scripts/build-nacd.py --unicorn-cache-dir .cache/unicorn-sapd --cache-dir .cache/nacd --output build/bin/unixnu-nacd --pagesize "$TARGET_PAGESIZE" --sign
+          fi
 
       - name: Stage artifact & generate manifest.json (SHA-256 + 16K CDHash)
         env:
@@ -253,6 +177,9 @@ jobs:
           cp -f AppleAuthStore/build/compat/lib/libunixnu_apple_auth_store.dylib out-auth-store/lib/
           cp -f AppleAuthStore/build/bin/unixnu-anisetted out-auth-store/bin/
           cp -f AppleAuthStore/build/bin/unixnu-sapd out-auth-store/bin/
+          if [ -f AppleAuthStore/build/bin/unixnu-nacd ]; then
+            cp -f AppleAuthStore/build/bin/unixnu-nacd out-auth-store/bin/
+          fi
           cp -f AppleAuthStore/sapd/scripts/fetch-fp-engines.py out-auth-store/scripts/
           cp -f AppleAuthStore/sapd/scripts/extract-fp-engines.py out-auth-store/scripts/
           cp -R AppleAuthStore/patches/xnu/. out-auth-store/patches/xnu/
@@ -290,6 +217,8 @@ jobs:
               info('bin/unixnu-anisetted', '/usr/local/bin/unixnu-anisetted'),
               info('bin/unixnu-sapd', '/usr/local/bin/unixnu-sapd'),
           ]
+          if (root / 'bin/unixnu-nacd').is_file():
+              items.append(info('bin/unixnu-nacd', '/usr/local/bin/unixnu-nacd'))
           manifest = {
               'component': 'apple-auth-store',
               'platform': platform,
@@ -310,6 +239,169 @@ jobs:
         run: |
           if [ -n "${OTA_SIGNING_KEY:-}" ] && [ -f out-auth-store/manifest.json ]; then
             python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install --quiet cryptography
+            python3 UniXNU-uke/scripts/sign-ota.py sign-manifest \
+              --key-env OTA_SIGNING_KEY \
+              --in out-auth-store/manifest.json \
+              --out out-auth-store/manifest.json.sig
+            cat out-auth-store/manifest.json.sig
+          fi
+
+      - name: Upload AppleAuthStore artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-apple-auth-store
+          path: out-auth-store/
+          if-no-files-found: error
+          retention-days: 14
+
+
+  apple-auth-store-linux:
+    if: ${{ !inputs.build_macos && (inputs.platform || 'macos') == 'macos' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out device signing/build helpers
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+          sparse-checkout: |
+            .github/actions/darwin-linux/action.yml
+            scripts/sign-ota.py
+            scripts/linux/apple-auth-store-adapt.py
+            scripts/linux/build-apple-auth-store.py
+            scripts/linux/nativemetal-clang
+          sparse-checkout-cone-mode: false
+
+      - name: Check out AppleAuthStore
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.auth_store_repo || 'UniXNU/AppleAuthStore' }}
+          ref: ${{ inputs.auth_store_ref || 'refs/pull/12/head' }}
+          path: AppleAuthStore
+
+      - name: Set up Darwin cross toolchain (SDK + cctools + ldid)
+        uses: ./UniXNU-uke/.github/actions/darwin-linux
+
+      - name: Build ldid with 16 KiB CodeDirectory pages
+        run: |
+          set -euxo pipefail
+          SRC="$RUNNER_TEMP/ldid-src"
+          BIN="$RUNNER_TEMP/apple-auth-store-ldid"
+          SHIM="$RUNNER_TEMP/apple-auth-store-bin"
+          mkdir -p "$BIN"
+          cp "$RUNNER_TEMP/nativemetal-bin/ldid" "$BIN/ldid-4k"
+          python3 - "$SRC/ldid.cpp" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text(encoding='utf-8')
+          old = 'static const uint8_t PageShift_(0x0c);'
+          assert s.count(old) == 1, f'unexpected PageShift_ occurrences: {s.count(old)}'
+          p.write_text(s.replace(old, 'static const uint8_t PageShift_(0x0e);', 1), encoding='utf-8')
+          PY
+          rm -f "$SRC/ldid.cpp.o" "$SRC/ldid"
+          make -C "$SRC" -j"$(nproc)" VERSION=2.1.5-procursus7
+          install -m755 "$SRC/ldid" "$BIN/ldid-16k"
+          test -x "$BIN/ldid-16k"
+
+      - name: Run portable AppleAuthStore host unit tests (Linux)
+        working-directory: AppleAuthStore
+        run: |
+          set -euo pipefail
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/test_anisetted_http.c -o /tmp/t1 && /tmp/t1
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/test_absinthe_nac.c sapd/absinthe_nac.c -o /tmp/t2 && /tmp/t2
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/test_fairplay_pager.c -o /tmp/t3 && /tmp/t3
+          clang -D_GNU_SOURCE -std=c11 -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -DUNIXNU_FPDEC_LIBRARY_ONLY tests/test_fpdec_crypto.c anisetted/fpdec.c -o /tmp/t4 && /tmp/t4
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/test_compat_policy.c -o /tmp/t5 && /tmp/t5
+          rm -f /tmp/t1 /tmp/t2 /tmp/t3 /tmp/t4 /tmp/t5
+
+      - name: Build AppleAuthStore four-piece stack on Linux (arm64/arm64e, 16K pages)
+        run: |
+          set -euxo pipefail
+          BIN="$RUNNER_TEMP/apple-auth-store-ldid"
+          SHIM="$RUNNER_TEMP/apple-auth-store-bin"
+          python3 UniXNU-uke/scripts/linux/build-apple-auth-store.py \
+            --source AppleAuthStore \
+            --shim-bin "$SHIM" \
+            --sdk "$NATIVEMETAL_SDK" \
+            --cctools "$XNU_LINUX_PREFIX/cctools/bin" \
+            --ldid-16k "$BIN/ldid-16k" \
+            --ldid-4k "$BIN/ldid-4k" \
+            --pagesize "$TARGET_PAGESIZE"
+          echo "$SHIM" >> "$GITHUB_PATH"
+
+      - name: Stage artifact & generate manifest.json (SHA-256 + 16K CDHash)
+        env:
+          SRC_REPO: ${{ inputs.auth_store_repo || 'UniXNU/AppleAuthStore' }}
+        run: |
+          set -euo pipefail
+          mkdir -p out-auth-store/lib out-auth-store/bin out-auth-store/scripts out-auth-store/patches/xnu
+          cp -f AppleAuthStore/build/compat/lib/libunixnu_apple_auth_store.dylib out-auth-store/lib/
+          cp -f AppleAuthStore/build/bin/unixnu-anisetted out-auth-store/bin/
+          cp -f AppleAuthStore/build/bin/unixnu-sapd out-auth-store/bin/
+          if [ -f AppleAuthStore/build/bin/unixnu-nacd ]; then
+            cp -f AppleAuthStore/build/bin/unixnu-nacd out-auth-store/bin/
+          fi
+          cp -f AppleAuthStore/sapd/scripts/fetch-fp-engines.py out-auth-store/scripts/
+          cp -f AppleAuthStore/sapd/scripts/extract-fp-engines.py out-auth-store/scripts/
+          cp -R AppleAuthStore/patches/xnu/. out-auth-store/patches/xnu/
+          SHA=$(git -C AppleAuthStore rev-parse HEAD)
+          python3 - "$SHA" "$TARGET_PAGESIZE" "$SRC_REPO" "$TARGET_PLATFORM" <<'PY'
+          import hashlib, json, re, subprocess, sys
+          from pathlib import Path
+
+          commit, pagesize, repo, platform = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          root = Path('out-auth-store')
+
+          def info(rel: str, install_path: str):
+              p = root / rel
+              sha = hashlib.sha256(p.read_bytes()).hexdigest()
+              cs = subprocess.run(['codesign', '--display', '--verbose=4', str(p)],
+                                  check=True, capture_output=True, text=True).stderr
+              m = re.search(r'^CDHash=([0-9a-fA-F]{40})$', cs, re.M)
+              if not m:
+                  raise SystemExit(f'Missing CDHash on {p}')
+              return {
+                  'path': rel,
+                  'install_path': install_path,
+                  'size_bytes': p.stat().st_size,
+                  'sha256': sha,
+                  'cdhash': m.group(1).lower(),
+                  'pagesize': pagesize,
+              }
+
+          dylib_dst = (
+              '/Library/Application Support/UniXNU/AppleAuthStore/libunixnu_apple_auth_store.dylib'
+              if platform == 'macos' else '/usr/lib/libunixnu_apple_auth_store.dylib'
+          )
+          items = [
+              info('lib/libunixnu_apple_auth_store.dylib', dylib_dst),
+              info('bin/unixnu-anisetted', '/usr/local/bin/unixnu-anisetted'),
+              info('bin/unixnu-sapd', '/usr/local/bin/unixnu-sapd'),
+          ]
+          if (root / 'bin/unixnu-nacd').is_file():
+              items.append(info('bin/unixnu-nacd', '/usr/local/bin/unixnu-nacd'))
+          manifest = {
+              'component': 'apple-auth-store',
+              'platform': platform,
+              'repository': repo,
+              'commit': commit,
+              'pagesize': pagesize,
+              'cdhashes': [i['cdhash'] for i in items],
+              'files': items,
+              'required_xnu_patches': sorted(p.name for p in (root / 'patches/xnu').glob('*.patch')),
+          }
+          (root / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Ed25519 sign AppleAuthStore manifest (if OTA_SIGNING_KEY set)
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          if [ -n "${OTA_SIGNING_KEY:-}" ] && [ -f out-auth-store/manifest.json ]; then
+            python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install --break-system-packages --quiet cryptography
             python3 UniXNU-uke/scripts/sign-ota.py sign-manifest \
               --key-env OTA_SIGNING_KEY \
               --in out-auth-store/manifest.json \

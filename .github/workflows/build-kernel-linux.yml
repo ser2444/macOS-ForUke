@@ -6,9 +6,29 @@ name: build-uke-kernel-linux
 # kernel.json, kernel.map.json, logs/) so UniXNU-Updater can consume either seamlessly.
 
 on:
-  push:
-    branches:
-      - main
+  workflow_call:
+    inputs:
+      pair:
+        type: string
+      defconfig:
+        required: true
+        type: string
+      artifact_name:
+        required: true
+        type: string
+      core_repository:
+        type: string
+      core_ref:
+        type: string
+      skip_prelink:
+        type: string
+      ram_sku:
+        type: string
+      include_apple_auth_store:
+        type: boolean
+    secrets:
+      OTA_SIGNING_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       defconfig:
@@ -37,7 +57,7 @@ on:
           - 'false'
           - 'true'
       include_apple_auth_store:
-        description: 'Also build AppleAuthStore on macOS runner (off by default so Linux runs complete fast for UniXNU-Updater)'
+        description: 'Also build AppleAuthStore (runs on ubuntu-latest by default; off so Linux runs complete fast for UniXNU-Updater)'
         required: false
         default: false
         type: boolean
@@ -55,6 +75,7 @@ permissions:
   contents: read
 
 env:
+  INSTALL_PAIR: ${{ inputs.pair }}
   UKE_DEFCONFIG: ${{ inputs.defconfig || 'uke-macos_defconfig' }}
   UKE_CORE_REPO: ${{ inputs.core_repository || 'TongHuaQWQ/UniXNU' }}
   UKE_CORE_REF: ${{ inputs.core_ref || 'macos' }}
@@ -64,13 +85,15 @@ env:
 
 jobs:
   prepare-firmware:
+    if: inputs.pair == ''
     uses: ./.github/workflows/fetch-xiaomi-firmware.yml
     with:
       checkout_path: UniXNU-uke
-      cache_key: v3-cn
+      cache_key: v4-cn
 
   kernel-linux:
     needs: prepare-firmware
+    if: ${{ !cancelled() && (needs.prepare-firmware.result == 'success' || (inputs.pair != '' && needs.prepare-firmware.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
@@ -79,6 +102,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: UniXNU-uke
+
+      - name: Prepare first install
+        if: inputs.pair != ''
+        uses: ./UniXNU-uke/.github/actions/first-install
+        with:
+          recipient: ${{ vars.UKE_AGE_RECIPIENT }}
+          pair: ${{ inputs.pair }}
 
       - name: Check out UniXNU core
         uses: actions/checkout@v4
@@ -91,7 +121,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TongHuaQWQ/xnu-linux-toolchain
-          ref: feat/macos27-arm64e-vtable-and-toolchain-fixes
+          ref: cac804b31641dcdd30f2751133d605ed50ea0718
           path: xnu-linux-toolchain
 
       - name: Check out SM7675 SoC layer (feeds.toml sibling source)
@@ -249,11 +279,12 @@ jobs:
           ls -la "$PREFIX/bin" "$PREFIX/lib/libcc_kext_arm64e.a" "$CLT/bin" "$CLT/libexec" "$XTC/bin"
 
       - name: Restore Xiaomi firmware cache
+        if: inputs.pair == ''
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
           path: UniXNU-uke/.cache/firmware
-          key: uke-xiaomi-firmware-UniXNU-uke-v3-cn
+          key: uke-xiaomi-firmware-UniXNU-uke-v4-cn
           restore-keys: uke-xiaomi-firmware-UniXNU-uke-
 
       - name: Expose A732 GPU firmware to core checkout path
@@ -329,10 +360,16 @@ jobs:
           export XNU_UBSAN_MINIMAL_RUNTIME=DEBUG
           export CCC_OVERRIDE_OPTIONS="# +-Wno-error=missing-designated-field-initializers +-Wno-error=unused-but-set-global +-Wno-shadow-header +-Wno-unknown-warning-option"
 
-          (cd UniXNU && ./unixnu defconfig ${{ env.UKE_DEFCONFIG }} -D ../UniXNU-uke && ./unixnu tree -D ../UniXNU-uke)
+          (cd UniXNU && ./unixnu defconfig "$UKE_DEFCONFIG" -D ../UniXNU-uke && ./unixnu tree -D ../UniXNU-uke)
           OUT=$(cd UniXNU && ./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
           echo "UKE_OUT_DIR=$OUT" >> "$GITHUB_ENV"
           TREE="$OUT/tree"
+          if [[ -n "$INSTALL_PAIR" ]]; then
+            mkdir -p "$TREE/.cache/firmware"
+            if ! [ UniXNU-uke/.cache/firmware -ef "$TREE/.cache/firmware" ]; then
+              cp -R UniXNU-uke/.cache/firmware/. "$TREE/.cache/firmware/"
+            fi
+          fi
           FAKEROOT="$TREE/.cache/fakeroot"
           export UNIXNU_SDKROOT="$FAKEROOT"
           export UNIXNU_SDK_VERSION="27.0"
@@ -374,6 +411,12 @@ jobs:
               echo "Applied Linux compat patch: $p"
             fi
           done
+
+          if [[ -n "$INSTALL_PAIR" ]]; then
+            source_file="$XNU_WORK/bsd/kern/kern_exec.c"
+            sed -i 's|/Library/GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist|/Library/GPUBundles/NativeAdrenoMetalV2.bundle/Contents/Info.plist|g' "$source_file"
+            grep -Fq '/Library/GPUBundles/NativeAdrenoMetalV2.bundle/Contents/Info.plist' "$source_file"
+          fi
 
           # Stage firehose/atm private headers & libcc_kext stub into fakeroot
           mkdir -p "$FAKEROOT/usr/local/include/firehose" "$FAKEROOT/usr/local/include/atm" "$FAKEROOT/usr/local/lib/kernel"
@@ -475,8 +518,23 @@ jobs:
           kernel.prelink(ctx)
           PY
 
+      - name: Audit and encrypt final kernel
+        if: inputs.pair != ''
+        run: |
+          set -euo pipefail
+          python3 UniXNU-uke/scripts/first-install/audit.py "$UKE_OUT_DIR/kernel/kernel.macho"
+          echo "kernel_sha256=$(sha256sum "$UKE_OUT_DIR/kernel/kernel.macho" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+          age -r "$RECIPIENT" -o kernel.macho.age "$UKE_OUT_DIR/kernel/kernel.macho"
+      - uses: actions/upload-artifact@v4
+        if: inputs.pair != ''
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: kernel.macho.age
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Collect artifacts (always)
-        if: always()
+        if: always() && inputs.pair == ''
         run: |
           set -x
           mkdir -p artifacts/native
@@ -498,7 +556,7 @@ jobs:
           ls -lhR artifacts | head -50
 
       - name: Sign OTA payload with Ed25519 (optional OTA_SIGNING_KEY)
-        if: always()
+        if: always() && inputs.pair == ''
         env:
           OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
         run: |
@@ -513,24 +571,11 @@ jobs:
             echo "OTA_SIGNING_KEY not configured or kernel.macho missing; skipping Ed25519 signature."
           fi
 
-      - name: Ed25519 sign kernel artifact (if OTA_SIGNING_KEY set)
-        env:
-          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
-        run: |
-          if [ -n "${OTA_SIGNING_KEY:-}" ] && [ -f artifacts/kernel.macho ]; then
-            python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install --quiet cryptography
-            python3 UniXNU-uke/scripts/sign-ota.py sign-file \
-              --key-env OTA_SIGNING_KEY \
-              --in artifacts/kernel.macho \
-              --out artifacts/kernel.macho.sig
-            cat artifacts/kernel.macho.sig
-          fi
-
       - name: Upload Linux-built kernel artifact
-        if: always()
+        if: always() && inputs.pair == ''
         uses: actions/upload-artifact@v4
         with:
-          name: uke-kernel-min-linux
+          name: ${{ inputs.artifact_name || 'uke-kernel-min-linux' }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14

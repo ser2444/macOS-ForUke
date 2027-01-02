@@ -10,7 +10,8 @@
       "date": "2026-12-30",
       "title": "UniXNU-uke-macOS v1.1.0 · 稳定版（原生 16K + Apple 生态全通）",
       "notes": "• 纯 Linux 云端 16K 内核构建（8 分钟零排队）+ 无线 A/B 槽 OTA 闭环\n• 根卷 `/` 空间镜像 `/System/Volumes/Data`（支持 App Store 直接安装 Xcode 等大型应用）\n• UFS 3.1（8+128 GB）自动回退 Legacy 单队列，256/512 GB UFS 4.0 保持 8 队列满速 MCQ\n• Wi-Fi 开机自动加入（DriverAvailable 事件 55）+ 触控/电池/停充旁路大修\n• Apple ID + App Store + 设备列表 + iCloud 密码/钥匙串同步全通\n• 统一 8G/12G UEFI 固件（含 0xA700DFAC 暖重启修复）",
-      "release_source": "releases"
+      "release_source": "releases",
+      "required_userland": []
     },
     "fast": {
       "branch": "main",
@@ -36,20 +37,36 @@
       "channels": ["stable", "fast"]
     },
     {
+      "id": "unixnu-doctor",
+      "name": "UniXNU Doctor（驱动自检与 AI 助手）",
+      "kind": "app_zip",
+      "category": "companion_app",
+      "repo": "TongHuaQWQ/UniXNU-Doctor",
+      "source": "release_latest",
+      "asset_name": "UniXNU-Doctor-macos-arm64.zip",
+      "sig_asset_name": "UniXNU-Doctor-macos-arm64.zip.sig",
+      "install_path": "/Applications/UniXNU Doctor.app",
+      "sf_symbol": "stethoscope.circle.fill",
+      "description": "19 项深度驱动自检、交互硬件测试实验室与 AI 驱动补全任务书生成器",
+      "channels": ["stable", "fast"]
+    },
+    {
       "id": "apple-auth-store",
       "name": "Apple ID / App Store / iCloud 套件",
+      "version": "0.0.1",
       "kind": "apple_auth_store",
       "category": "userland",
       "repo": "TongHuaQWQ/UniXNU-uke-macOS",
       "workflow": "build-apple-auth-store.yml",
       "artifact_name": "uke-apple-auth-store",
       "sf_symbol": "person.crop.circle.badge.checkmark",
-      "description": "libunixnu_apple_auth_store + unixnu-anisetted + unixnu-sapd（每机独立 ID，支持 App Store / Xcode / iCloud 密码同步）",
+      "description": "PR #12 四件套（libunixnu_apple_auth_store + unixnu-anisetted + unixnu-sapd + unixnu-nacd 零 VM APNs/NAC，每机独立序列号与 ID）",
       "channels": ["stable", "fast"]
     },
     {
       "id": "uefi-unified",
       "name": "UniXNU UEFI 固件（8G / 12G 统一版）",
+      "version": "0.0.1",
       "kind": "uefi_boot",
       "category": "firmware",
       "repo": "TongHuaQWQ/UniXNU-uke-macOS",
@@ -62,6 +79,7 @@
     {
       "id": "nativemetal-v2",
       "name": "NativeAdrenoMetalV2 GPU 驱动",
+      "version": "0.0.1",
       "kind": "gpu_bundle",
       "category": "userland",
       "repo": "TongHuaQWQ/UniXNU-uke-macOS",
